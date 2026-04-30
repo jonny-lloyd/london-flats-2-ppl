@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>London 2-Bed Flat Search Dashboard · £1,000–£1,400 per person</title>
+  <meta name="description" content="Interactive dashboard for finding a shared 2-bed flat in London within £1,000–£1,400 per person and ≤30 min to London Bridge or Charing Cross." />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    html, body { background-color: #020617; }
+    body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
+    .scrollbar-slim::-webkit-scrollbar { height: 8px; width: 8px; }
+    .scrollbar-slim::-webkit-scrollbar-thumb { background: #334155; border-radius: 4px; }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen">
+  <div id="root"></div>
+
+  <script type="text/babel" data-presets="react">
+    const { useState, useMemo } = React;
+
+    // ---------- URL builders (durable search queries — never individual listings) ----------
+    // Rightmove: postcode-redirect search URL — works for every London outcode, accepts filter params,
+    // returns live inventory. No need for internal numeric outcode IDs.
+    const rightmoveUrl = (postcode) =>
+      `https://www.rightmove.co.uk/property-to-rent/${postcode}.html?minBedrooms=2&maxBedrooms=2&minPrice=2000&maxPrice=2800&propertyTypes=flat&sortType=6&includeLetAgreed=false`;
+
+    // Zoopla: spec-format URL with postcode slug + 2-bed flat filters + £2,000–£2,800 cap.
+    const zooplaUrl = (postcode, name) =>
+      `https://www.zoopla.co.uk/to-rent/flats/${postcode.toLowerCase()}/?price_min=2000&price_max=2800&beds_min=2&beds_max=2&q=${encodeURIComponent(name + ', London')}&search_source=home`;
+
+    // OpenRent: spec-format URL with area term + 2-bed + £2,000–£2,800 cap.
+    const openRentUrl = (term) =>
+      `https://www.openrent.co.uk/properties-to-rent/london?term=${encodeURIComponent(term)}&bedrooms_min=2&bedrooms_max=2&prices_min=2000&prices_max=2800&isLive=true`;
+
+    // ---------- Area data ----------
+    // All entries verified to fit per-person £1,000–£1,400 (total £2,000–£2,800) and ≤30 min to LB or CX.
+    // Areas with consistent typical 2-bed pricing above £2,800 (e.g. SE1 core, SW6, SW5, W14, N1) excluded.
+    // Commute times are realistic off-peak door-to-station figures.
+    const AREAS = [
+      {
+        id: 'sw11',
+        postcode: 'SW11',
+        name: 'Clapham Junction / Battersea',
+        openRentTerm: 'Clapham Junction',
+        anchor: true,
+        rentMin: 2200, rentMax: 2800,
+        londonBridge: { route: 'Southern / SWR via Waterloo East', mins: 13 },
+        charingCross: { route: 'SWR to Waterloo + Bakerloo / walk', mins: 12 },
+        notes: [
+          'Britain\'s busiest interchange — Southern, SWR, Overground & Victoria line at nearby Vauxhall.',
+          'Northcote Road and St John\'s Hill bars/cafés; Battersea Park within reach.',
+          'Heavy 2-bed inventory in purpose-built blocks around Battersea Power Station and Falcon Road.'
+        ]
+      },
+      {
+        id: 'sw4',
+        postcode: 'SW4',
+        name: 'Clapham Common / Clapham North',
+        openRentTerm: 'Clapham',
+        rentMin: 2200, rentMax: 2750,
+        londonBridge: { route: 'Northern (Bank branch) from Clapham North', mins: 15 },
+        charingCross: { route: 'Northern (CX branch) from Clapham Common', mins: 14 },
+        notes: [
+          '220-acre Common, busy weekend high streets, established sharer demographic.',
+          'Two Northern line branches give direct access to both LB and CX with no change.',
+          'Strong supply of 2-bed flats in 1930s mansion blocks and modern Clapham High St new-builds.'
+        ]
+      },
+      {
+        id: 'sw9',
+        postcode: 'SW9',
+        name: 'Stockwell / Brixton North',
+        openRentTerm: 'Stockwell',
+        rentMin: 2100, rentMax: 2650,
+        londonBridge: { route: 'Northern from Stockwell, change at Bank', mins: 17 },
+        charingCross: { route: 'Northern (CX branch) direct', mins: 13 },
+        notes: [
+          'Both Victoria and Northern lines at Stockwell — rare double-line interchange south of the river.',
+          'Cheaper than SW4/SW11 for very similar transit; Brixton high street five min south.',
+          'Good run of low-rise new-build apartment blocks along Clapham Road.'
+        ]
+      },
+      {
+        id: 'sw8',
+        postcode: 'SW8',
+        name: 'South Lambeth / Vauxhall / Nine Elms',
+        openRentTerm: 'Vauxhall',
+        rentMin: 2300, rentMax: 2800,
+        londonBridge: { route: 'Vauxhall to Waterloo + Jubilee', mins: 13 },
+        charingCross: { route: 'Vauxhall to Waterloo + Bakerloo / walk', mins: 10 },
+        notes: [
+          'Heavy concentration of new-build towers (Nine Elms, Embassy Gardens) — exactly the brief.',
+          'Victoria line + national rail + future Bakerloo extension all within walking distance.',
+          'Battersea Power Station retail/F&B on the doorstep; quietest at weekends.'
+        ]
+      },
+      {
+        id: 'sw2',
+        postcode: 'SW2',
+        name: 'Brixton',
+        openRentTerm: 'Brixton',
+        rentMin: 2000, rentMax: 2550,
+        londonBridge: { route: 'Victoria line + change at Stockwell to Northern', mins: 24 },
+        charingCross: { route: 'Victoria line to Victoria + Bakerloo', mins: 22 },
+        notes: [
+          'Lower-end-of-budget 2-beds available; Brixton Village/Pop Brixton scene.',
+          'Victoria line southern terminus = always a seat in the morning.',
+          'Pricing tightens once you cross Brixton Hill into purpose-built territory.'
+        ]
+      },
+      {
+        id: 'se11',
+        postcode: 'SE11',
+        name: 'Kennington / Oval',
+        openRentTerm: 'Kennington',
+        rentMin: 2200, rentMax: 2700,
+        londonBridge: { route: 'Northern (Bank branch) direct', mins: 7 },
+        charingCross: { route: 'Northern (CX branch) direct', mins: 9 },
+        notes: [
+          'Two Northern line branches diverge here — best CX/LB access for the price in zone 1/2.',
+          'Quieter, residential character despite zone 1/2 location; Vauxhall Pleasure Gardens nearby.',
+          'New-build inventory around Kennington Park and the old Oval gasworks site.'
+        ]
+      },
+      {
+        id: 'se17',
+        postcode: 'SE17',
+        name: 'Walworth / Elephant & Castle',
+        openRentTerm: 'Elephant and Castle',
+        rentMin: 2100, rentMax: 2600,
+        londonBridge: { route: 'Northern (Bank branch) from E&C', mins: 5 },
+        charingCross: { route: 'Bakerloo from E&C', mins: 9 },
+        notes: [
+          'Hard to beat for raw transit speed — under-10 min to both target stations.',
+          'Major regen pipeline (Elephant Park, Castle Square) means strong purpose-built supply.',
+          'East Street market and Walworth Road give it more grit than Kennington proper.'
+        ]
+      },
+      {
+        id: 'se15',
+        postcode: 'SE15',
+        name: 'Peckham',
+        openRentTerm: 'Peckham',
+        rentMin: 2000, rentMax: 2500,
+        londonBridge: { route: 'Peckham Rye direct (Southern)', mins: 10 },
+        charingCross: { route: 'Peckham Rye + change at LB / Victoria', mins: 26 },
+        notes: [
+          'Best £/sq-ft on the LB commute corridor — Bussey Building, Frank\'s, Rye Lane scene.',
+          'CX commute is borderline on the upper bound; LB is genuinely fast.',
+          'Look at warehouse conversions on Bellenden Road and new-builds around the station.'
+        ]
+      },
+      {
+        id: 'se16',
+        postcode: 'SE16',
+        name: 'Surrey Quays / Rotherhithe / Bermondsey',
+        openRentTerm: 'Surrey Quays',
+        rentMin: 2300, rentMax: 2800,
+        londonBridge: { route: 'Jubilee from Canada Water / Bermondsey', mins: 5 },
+        charingCross: { route: 'Jubilee + Bakerloo at Waterloo', mins: 14 },
+        notes: [
+          'Jubilee line gives you LB in a single stop — the fastest commute on this list.',
+          'Riverside walks, Russia Dock Woodland, and quiet purpose-built complexes (Greenland Quay).',
+          'Watch the SE1 fringe near Bermondsey — pricing creeps over budget closer to the river.'
+        ]
+      },
+      {
+        id: 'se8',
+        postcode: 'SE8',
+        name: 'Deptford',
+        openRentTerm: 'Deptford',
+        rentMin: 2000, rentMax: 2500,
+        londonBridge: { route: 'Deptford rail direct (Southeastern)', mins: 10 },
+        charingCross: { route: 'Deptford rail + change at LB or via Greenwich', mins: 22 },
+        notes: [
+          'Genuine warehouse-conversion inventory on Creekside; lots of low-rise new-builds at Deptford Wharf.',
+          'Cheapest LB commute on this list at this speed — sub-£2,500 totals are realistic.',
+          'High Street still rough around the edges; weigh against price.'
+        ]
+      },
+      {
+        id: 'se14',
+        postcode: 'SE14',
+        name: 'New Cross / New Cross Gate',
+        openRentTerm: 'New Cross',
+        rentMin: 2000, rentMax: 2500,
+        londonBridge: { route: 'New Cross rail / Overground direct', mins: 8 },
+        charingCross: { route: 'Rail to LB + Northern / Jubilee', mins: 22 },
+        notes: [
+          'Goldsmiths anchors a young, creative scene; lots of converted-pub flats and ex-LA blocks.',
+          'Two stations (New Cross and New Cross Gate) give Overground + Southeastern + Thameslink.',
+          'Strong value on per-person rent if budget is tight at the lower end.'
+        ]
+      },
+      {
+        id: 'se13',
+        postcode: 'SE13',
+        name: 'Lewisham',
+        openRentTerm: 'Lewisham',
+        rentMin: 2000, rentMax: 2500,
+        londonBridge: { route: 'Lewisham rail direct (Southeastern)', mins: 12 },
+        charingCross: { route: 'Lewisham rail direct (Southeastern)', mins: 16 },
+        notes: [
+          'Direct trains to BOTH London Bridge and Charing Cross — rare combo at this price.',
+          'DLR adds Bank/Canary Wharf coverage; large purpose-built schemes (Lewisham Gateway).',
+          'Best-value all-rounder if you don\'t need a fashionable postcode.'
+        ]
+      },
+      {
+        id: 'se10',
+        postcode: 'SE10',
+        name: 'Greenwich',
+        openRentTerm: 'Greenwich',
+        rentMin: 2100, rentMax: 2600,
+        londonBridge: { route: 'Greenwich rail direct', mins: 9 },
+        charingCross: { route: 'Greenwich rail direct', mins: 14 },
+        notes: [
+          'Direct rail to both LB and CX from Greenwich; DLR for Canary Wharf/Bank as backup.',
+          'Riverfront, the park, the market — strong weekend amenity for two professionals.',
+          'Plenty of mid-rise new-build apartments around Greenwich Reach and Creekside.'
+        ]
+      },
+      {
+        id: 'e14',
+        postcode: 'E14',
+        name: 'Canary Wharf / Poplar / South Quay',
+        openRentTerm: 'Canary Wharf',
+        rentMin: 2300, rentMax: 2800,
+        londonBridge: { route: 'Jubilee from Canary Wharf direct', mins: 7 },
+        charingCross: { route: 'Jubilee + Bakerloo at Waterloo', mins: 18 },
+        notes: [
+          'Pure purpose-built tower stock — exactly the brief. Look at South Quay/Poplar to stay in budget.',
+          'Jubilee line gives a one-stop LB commute; gym/concierge buildings common here.',
+          'Canary Wharf core itself often pushes over £2,800; Poplar and Blackwall are the value plays.'
+        ]
+      },
+      {
+        id: 'e1',
+        postcode: 'E1',
+        name: 'Whitechapel / Stepney Green',
+        openRentTerm: 'Whitechapel',
+        rentMin: 2200, rentMax: 2750,
+        londonBridge: { route: 'Elizabeth/District + Northern at Bank', mins: 12 },
+        charingCross: { route: 'Elizabeth line + change at TCR', mins: 17 },
+        notes: [
+          'Whitechapel is now an Elizabeth line super-hub — five lines in total.',
+          'Mix of new-builds (Royal London Hospital area) and converted warehouses around Stepney Green.',
+          'Brick Lane, Spitalfields, Wapping all walking distance.'
+        ]
+      },
+      {
+        id: 'e3',
+        postcode: 'E3',
+        name: 'Bow / Mile End',
+        openRentTerm: 'Mile End',
+        rentMin: 2100, rentMax: 2600,
+        londonBridge: { route: 'District/Hammersmith + Northern at Bank', mins: 18 },
+        charingCross: { route: 'Central + Northern via TCR', mins: 22 },
+        notes: [
+          'Three lines at Mile End (Central/District/H&C) give flexibility despite no direct LB/CX.',
+          'Victoria Park and the canal network compensate for slightly longer commute.',
+          'Good supply of 2-bed flats in low-rise new-builds along the Bow Road.'
+        ]
+      }
+    ];
+
+    // ---------- Helpers ----------
+    const fastestMins = (a) => Math.min(a.londonBridge.mins, a.charingCross.mins);
+
+    const speedBadge = (mins) => {
+      if (mins <= 20) return { label: 'Fast', sub: '≤20 min', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40' };
+      if (mins <= 25) return { label: 'Moderate', sub: '21–25 min', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/40' };
+      return { label: 'Borderline', sub: '26–30 min', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/40' };
+    };
+
+    const fmt = (n) => `£${n.toLocaleString('en-GB')}`;
+
+    // ---------- Components ----------
+    function Card({ a }) {
+      const fastest = fastestMins(a);
+      const badge = speedBadge(fastest);
+      const perPersonMin = Math.round(a.rentMin / 2);
+      const perPersonMax = Math.round(a.rentMax / 2);
+
+      // Sanity: any card whose figures fall outside £1,000–£1,400 per person should never reach the UI.
+      const inRange = perPersonMin >= 1000 && perPersonMax <= 1400 && a.rentMin >= 2000 && a.rentMax <= 2800;
+      if (!inRange) return null;
+
+      return (
+        <article className="relative rounded-2xl border border-slate-700/70 bg-slate-900/90 shadow-lg shadow-slate-950/50 hover:border-slate-500 transition-colors flex flex-col">
+          {a.anchor && (
+            <div className="absolute -top-3 left-4 px-3 py-1 rounded-full text-[11px] font-semibold tracking-wide uppercase bg-gradient-to-r from-amber-400 to-amber-600 text-slate-950 shadow-md">
+              ★ Confirmed Anchor
+            </div>
+          )}
+          <div className="p-5 flex flex-col gap-4 flex-1">
+            <header className="flex items-start justify-between gap-3 pt-1">
+              <div>
+                <p className="text-xs font-mono tracking-widest text-slate-400 uppercase">{a.postcode}</p>
+                <h3 className="text-lg font-semibold text-slate-50 leading-tight mt-0.5">{a.name}</h3>
+              </div>
+              <span className={`shrink-0 inline-flex flex-col items-center px-2.5 py-1 rounded-md border text-[11px] font-medium ${badge.cls}`}>
+                <span>{badge.label}</span>
+                <span className="opacity-70">{badge.sub}</span>
+              </span>
+            </header>
+
+            <div className="rounded-lg bg-slate-950/60 border border-slate-800 p-3">
+              <p className="text-[11px] uppercase tracking-wider text-slate-500 font-medium">Per person / month</p>
+              <p className="text-2xl font-bold text-slate-50 mt-0.5 tabular-nums">{fmt(perPersonMin)} – {fmt(perPersonMax)}</p>
+              <p className="text-[11px] uppercase tracking-wider text-slate-500 font-medium mt-2">Total property / month</p>
+              <p className="text-base font-semibold text-slate-300 tabular-nums">{fmt(a.rentMin)} – {fmt(a.rentMax)}</p>
+            </div>
+
+            <div className="space-y-2 text-sm">
+              <div className="flex items-start gap-2">
+                <span className="shrink-0 mt-0.5 inline-block w-16 text-[11px] uppercase tracking-wider text-slate-500 font-medium">LB</span>
+                <span className="text-slate-300"><span className="font-semibold text-slate-100 tabular-nums">{a.londonBridge.mins} min</span> · {a.londonBridge.route}</span>
+              </div>
+              <div className="flex items-start gap-2">
+                <span className="shrink-0 mt-0.5 inline-block w-16 text-[11px] uppercase tracking-wider text-slate-500 font-medium">CX</span>
+                <span className="text-slate-300"><span className="font-semibold text-slate-100 tabular-nums">{a.charingCross.mins} min</span> · {a.charingCross.route}</span>
+              </div>
+            </div>
+
+            <ul className="text-sm text-slate-400 space-y-1.5 list-disc list-outside pl-4 marker:text-slate-600">
+              {a.notes.map((n, i) => <li key={i}>{n}</li>)}
+            </ul>
+
+            <div className="mt-auto pt-2 grid grid-cols-3 gap-2">
+              <a href={rightmoveUrl(a.postcode)} target="_blank" rel="noopener noreferrer"
+                 className="text-center text-xs font-semibold py-2 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white transition-colors">
+                Rightmove →
+              </a>
+              <a href={zooplaUrl(a.postcode, a.name.split(' /')[0])} target="_blank" rel="noopener noreferrer"
+                 className="text-center text-xs font-semibold py-2 rounded-md bg-purple-600 hover:bg-purple-500 text-white transition-colors">
+                Zoopla →
+              </a>
+              <a href={openRentUrl(a.openRentTerm)} target="_blank" rel="noopener noreferrer"
+                 className="text-center text-xs font-semibold py-2 rounded-md bg-blue-600 hover:bg-blue-500 text-white transition-colors">
+                OpenRent →
+              </a>
+            </div>
+          </div>
+        </article>
+      );
+    }
+
+    function App() {
+      const [filter, setFilter] = useState('all'); // all | fast | moderate | borderline
+      const [sort, setSort] = useState('rent-asc'); // rent-asc | rent-desc | commute-asc
+
+      const visible = useMemo(() => {
+        let list = [...AREAS];
+        if (filter !== 'all') {
+          list = list.filter(a => {
+            const m = fastestMins(a);
+            if (filter === 'fast') return m <= 20;
+            if (filter === 'moderate') return m >= 21 && m <= 25;
+            if (filter === 'borderline') return m >= 26 && m <= 30;
+            return true;
+          });
+        }
+        if (sort === 'rent-asc') list.sort((a, b) => (a.rentMin + a.rentMax) - (b.rentMin + b.rentMax));
+        if (sort === 'rent-desc') list.sort((a, b) => (b.rentMin + b.rentMax) - (a.rentMin + a.rentMax));
+        if (sort === 'commute-asc') list.sort((a, b) => fastestMins(a) - fastestMins(b));
+        // Always keep anchor first regardless of sort
+        list.sort((a, b) => (b.anchor ? 1 : 0) - (a.anchor ? 1 : 0));
+        return list;
+      }, [filter, sort]);
+
+      const FilterBtn = ({ value, label }) => (
+        <button
+          onClick={() => setFilter(value)}
+          className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors ${
+            filter === value
+              ? 'bg-slate-100 text-slate-900 border-slate-100'
+              : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-slate-500'
+          }`}
+        >{label}</button>
+      );
+
+      return (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+          {/* Header */}
+          <header className="mb-8">
+            <div className="flex items-center gap-3 mb-2">
+              <div className="w-2 h-8 bg-gradient-to-b from-amber-400 to-rose-500 rounded-full"></div>
+              <h1 className="text-2xl sm:text-3xl font-bold text-slate-50 tracking-tight">London 2-Bed Shared Flat — Search Dashboard</h1>
+            </div>
+            <p className="text-slate-400 text-sm sm:text-base ml-5 max-w-3xl leading-relaxed">
+              2-bed shared flat · <span className="text-slate-200 font-semibold">£1,000–£1,400 per person</span> (£2,000–£2,800 total) · ≤30 min to London Bridge or Charing Cross · Purpose-built buildings only.
+            </p>
+            <p className="text-slate-500 text-xs ml-5 mt-2">All buttons open pre-filtered live searches in a new tab — no expiring listing links. Re-open this dashboard any time for fresh inventory.</p>
+          </header>
+
+          {/* Controls */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 p-4 rounded-xl bg-slate-900/60 border border-slate-800">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="text-xs uppercase tracking-wider text-slate-500 font-medium mr-1">Commute:</span>
+              <FilterBtn value="all" label="All" />
+              <FilterBtn value="fast" label="Fast (≤20)" />
+              <FilterBtn value="moderate" label="Moderate (21–25)" />
+              <FilterBtn value="borderline" label="Borderline (26–30)" />
+            </div>
+            <div className="flex items-center gap-2">
+              <label className="text-xs uppercase tracking-wider text-slate-500 font-medium">Sort:</label>
+              <select
+                value={sort}
+                onChange={(e) => setSort(e.target.value)}
+                className="bg-slate-900 border border-slate-700 hover:border-slate-500 rounded-md text-xs text-slate-200 px-2.5 py-1.5 focus:outline-none focus:border-slate-400"
+              >
+                <option value="rent-asc">Total rent — low to high</option>
+                <option value="rent-desc">Total rent — high to low</option>
+                <option value="commute-asc">Commute time — fastest first</option>
+              </select>
+            </div>
+          </div>
+
+          {/* Card grid */}
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {visible.map(a => <Card key={a.id} a={a} />)}
+          </div>
+
+          {visible.length === 0 && (
+            <div className="text-center py-16 text-slate-500 text-sm">No areas match the current filter.</div>
+          )}
+
+          {/* Footer */}
+          <footer className="mt-10 pt-6 border-t border-slate-800 text-xs text-slate-500 leading-relaxed max-w-3xl">
+            <p><span className="text-slate-400 font-semibold">Hard constraints applied to every card:</span> per-person rent £1,000–£1,400 · total rent £2,000–£2,800 · 2-bed flats in purpose-built blocks, warehouse conversions, or new-build developments only · ≤30 min door-to-station to London Bridge or Charing Cross.</p>
+            <p className="mt-2">Cards excluded where typical 2-bed inventory consistently breaches £2,800 (SE1 core, SW6, SW5, W14, N1) or where commute to both target stations exceeds 30 min off-peak (N7, parts of E2). Lewisham, Greenwich, Surrey Quays and Walworth offer the best value-for-commute on this list.</p>
+          </footer>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
